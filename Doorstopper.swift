@@ -1,0 +1,279 @@
+import Combine
+import Foundation
+
+@MainActor
+final class Doorstopper: ObservableObject {
+    enum Status: Equatable {
+        case off
+        case on(until: Date)
+        case unavailable(String)
+    }
+
+    @Published private(set) var status: Status = .off
+    @Published private(set) var isBusy = false
+    @Published private(set) var lastError: String?
+
+    private var timer: AnyCancellable?
+
+    static let hoursOptions = [1, 4]
+
+    init() {
+        refresh()
+    }
+
+    func refresh() {
+        guard !isBusy else { return }
+        readStatus()
+    }
+
+    func start(hours: Int) {
+        guard Self.hoursOptions.contains(hours) else { return }
+        authorize("start \(hours * 3_600)")
+    }
+
+    func stop() {
+        authorize("stop")
+    }
+
+    private func readStatus() {
+        defer { updateTimer() }
+        let path = Self.directory + "/active"
+        do {
+            let contents = try String(contentsOfFile: path, encoding: .utf8)
+            guard let seconds = contents.split(whereSeparator: \.isWhitespace).first.flatMap({ TimeInterval($0) }),
+                  seconds.isFinite, seconds > 0 else {
+                status = .unavailable("The Doorstopper recovery record could not be read.")
+                return
+            }
+            status = .on(until: Date(timeIntervalSince1970: seconds))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            status = .off
+        } catch {
+            status = .unavailable("Could not read the Doorstopper recovery record.")
+        }
+    }
+
+    private func updateTimer() {
+        if case .on = status {
+            if timer == nil {
+                timer = Timer.publish(every: 5, on: .main, in: .common)
+                    .autoconnect()
+                    .sink { [weak self] _ in self?.refresh() }
+            }
+        } else {
+            timer = nil
+        }
+    }
+
+    private func authorize(_ action: String) {
+        guard !isBusy else { return }
+        isBusy = true
+        lastError = nil
+        let command = Self.command(for: action)
+        Task { [weak self] in
+            let error = await Task.detached(priority: .userInitiated) {
+                Self.execute(command)
+            }.value
+            guard let self else { return }
+            self.lastError = error
+            self.isBusy = false
+            self.readStatus()
+        }
+    }
+
+    private nonisolated static func execute(_ command: String) -> String? {
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = ["-e", """
+            on run argv
+                do shell script (item 1 of argv) with administrator privileges
+            end run
+            """, command]
+        process.standardOutput = output
+        process.standardError = output
+        do {
+            try process.run()
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus != 0 else { return nil }
+            let message = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if message.hasSuffix("(-128)") { return nil }
+            return message.isEmpty ? "The Doorstopper command failed." : message
+        } catch {
+            return "Could not request administrator authorization: \(error.localizedDescription)"
+        }
+    }
+
+    private static let directory = "/private/var/db/com.awakemenu.doorstopper"
+
+    private static func command(for action: String) -> String {
+        let setup = """
+            set -eu
+            umask 022
+            directory=\(directory)
+            if [ ! -e "$directory" ]; then
+                /bin/mkdir -m 755 "$directory" 2>/dev/null || [ -d "$directory" ]
+            fi
+            if [ ! -d "$directory" ] || [ -L "$directory" ] || [ "$(/usr/bin/stat -f '%u:%g:%Lp' "$directory")" != 0:0:755 ]; then
+                /bin/echo "Doorstopper recovery directory has unexpected ownership or permissions." >&2
+                exit 1
+            fi
+            exec /usr/bin/lockf -kt 10 "$directory/lock" /bin/sh -s -- \(action) <<'AWAKE_MENU_ROOT'
+            \(worker)
+            AWAKE_MENU_ROOT
+            """
+        // AppleScript's shell receives a fixed program. The only variable data is
+        // a duration from the two supported menu options.
+        return "/bin/sh -c " + shellQuote(setup)
+    }
+
+    private static func shellQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    private static let watchScript = #"""
+        set -eu
+        export LC_ALL=C
+        umask 022
+        directory=/private/var/db/com.awakemenu.doorstopper
+        label=com.awakemenu.doorstopper
+        target="system/$label"
+        daemon="/Library/LaunchDaemons/$label.plist"
+        state="$directory/active"
+        worker="$directory/watch.sh"
+
+        fail() {
+            /bin/echo "$*" >&2
+            exit 1
+        }
+
+        boot_id() {
+            /usr/sbin/sysctl -n kern.bootsessionuuid
+        }
+
+        sleep_disabled() {
+            /usr/bin/pmset -g | /usr/bin/awk '$1 == "SleepDisabled" && ($2 == 0 || $2 == 1) { print $2 }'
+        }
+
+        low_battery() {
+            /usr/bin/pmset -g batt | /usr/bin/awk '
+                /Battery Power/ { battery = 1 }
+                battery && /[0-9]+%/ {
+                    match($0, /[0-9]+%/)
+                    if (substr($0, RSTART, RLENGTH - 1) + 0 <= 20) low = 1
+                }
+                END { exit !low }
+            '
+        }
+
+        restore() {
+            /usr/bin/pmset -a disablesleep 0 || fail "Could not restore normal sleep. Doorstopper will retry."
+            [ "$(sleep_disabled)" = 0 ] || fail "Could not verify normal sleep. Doorstopper will retry."
+            /bin/rm -f "$state"
+        }
+
+        watch() {
+            [ -f "$state" ] || return 0
+            if ! read -r until started_on < "$state"; then
+                restore
+                return
+            fi
+            case "$until" in
+                ''|*[!0-9]*) restore; return ;;
+            esac
+            if [ "$(boot_id)" != "$started_on" ] || [ "$(/bin/date +%s)" -ge "$until" ] || low_battery; then
+                restore
+            elif [ "$(sleep_disabled)" = 0 ]; then
+                /bin/rm -f "$state"
+            fi
+        }
+        """#
+
+    private static let worker = #"""
+        \#(watchScript)
+
+        install_daemon() {
+            # Admin operations and the watcher share an advisory lock. The
+            # installed daemon only needs the watch path and this fixed mode.
+            temporary=$(/usr/bin/mktemp "$directory/watch.XXXXXX")
+            /bin/cat > "$temporary" <<'AWAKE_MENU_WATCH'
+        #!/bin/sh
+        \#(watchScript)
+        if [ "${1-}" = monitor ]; then
+            while [ -f "$state" ]; do
+                /usr/bin/lockf -kt 10 "$directory/lock" /bin/sh "$worker" check
+                [ -f "$state" ] || break
+                /bin/sleep 15
+            done
+        else
+            watch
+        fi
+        AWAKE_MENU_WATCH
+            /usr/sbin/chown 0:0 "$temporary"
+            /bin/chmod 644 "$temporary"
+            /bin/mv -f "$temporary" "$worker"
+            temporary=$(/usr/bin/mktemp "/Library/LaunchDaemons/.$label.XXXXXX")
+            /bin/cat > "$temporary" <<PLIST
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>Label</key><string>$label</string>
+            <key>ProgramArguments</key>
+            <array>
+                <string>/bin/sh</string><string>$worker</string><string>monitor</string>
+            </array>
+            <key>RunAtLoad</key><true/>
+            <key>KeepAlive</key>
+            <dict>
+                <key>PathState</key>
+                <dict><key>$state</key><true/></dict>
+            </dict>
+            <key>ThrottleInterval</key><integer>15</integer>
+        </dict>
+        </plist>
+        PLIST
+            /usr/bin/plutil -lint "$temporary" >/dev/null
+            /usr/sbin/chown 0:0 "$temporary"
+            /bin/chmod 644 "$temporary"
+            /bin/mv -f "$temporary" "$daemon"
+            if ! /bin/launchctl print "$target" >/dev/null 2>&1; then
+                /bin/launchctl bootstrap system "$daemon" || fail "Could not load Doorstopper's sleep restoration service."
+            fi
+            /bin/launchctl print "$target" >/dev/null 2>&1 || fail "Could not verify Doorstopper's sleep restoration service."
+        }
+
+        case "${1-}" in
+            start)
+                watch
+                [ ! -f "$state" ] || fail "Doorstopper is already active. Stop it before changing the duration."
+                [ "$(sleep_disabled)" = 0 ] || fail "Could not verify normal system sleep. Check whether another app has disabled sleep."
+                if low_battery; then fail "Plug in your Mac or charge it above 20% to start Doorstopper."; fi
+                case "${2-}" in
+                    3600|14400) ;;
+                    *) fail "Unsupported Doorstopper duration." ;;
+                esac
+                current_boot=$(boot_id) || fail "Cannot identify this boot session."
+                [ -n "$current_boot" ] || fail "Cannot identify this boot session."
+                install_daemon
+                temporary=$(/usr/bin/mktemp "$directory/active.XXXXXX")
+                /bin/chmod 644 "$temporary"
+                /usr/bin/printf '%s %s\n' "$(( $(/bin/date +%s) + $2 ))" "$current_boot" > "$temporary"
+                /bin/mv -f "$temporary" "$state"
+                if ! /bin/launchctl kickstart -k "$target"; then
+                    /bin/rm -f "$state"
+                    fail "Could not start Doorstopper's sleep restoration service."
+                fi
+                if ! /usr/bin/pmset -a disablesleep 1 || [ "$(sleep_disabled)" != 1 ]; then
+                    restore
+                    fail "macOS did not confirm that system sleep was disabled."
+                fi
+                ;;
+            stop)
+                if [ -f "$state" ]; then restore; fi
+                ;;
+            *) fail "Unsupported Doorstopper action." ;;
+        esac
+        """#
+}

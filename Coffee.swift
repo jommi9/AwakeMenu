@@ -1,0 +1,90 @@
+import Foundation
+import IOKit.pwr_mgt
+
+@MainActor
+final class Coffee {
+    enum Mode: CaseIterable {
+        case idle, display
+
+        var title: String {
+            switch self {
+            case .idle: "Prevent Idle Sleep"
+            case .display: "Keep Display Awake"
+            }
+        }
+
+        fileprivate var assertionType: CFString {
+            switch self {
+            case .idle: kIOPMAssertionTypePreventUserIdleSystemSleep as CFString
+            case .display: kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString
+            }
+        }
+    }
+
+    struct Session {
+        let mode: Mode
+        let until: Date?
+    }
+
+    private(set) var session: Session?
+    private(set) var lastError: String?
+    var onChange: (() -> Void)?
+
+    private var assertionID: IOPMAssertionID?
+    private var expiration: Timer?
+
+    func start(_ mode: Mode, duration: TimeInterval?) {
+        guard session == nil else { return }
+        guard duration.map({ $0.isFinite && $0 > 0 }) ?? true else {
+            lastError = "Choose a duration greater than zero."
+            onChange?()
+            return
+        }
+
+        var id: IOPMAssertionID = 0
+        let result = IOPMAssertionCreateWithName(
+            mode.assertionType,
+            IOPMAssertionLevel(kIOPMAssertionLevelOn),
+            "AwakeMenu — \(mode.title)" as CFString,
+            &id
+        )
+        guard result == kIOReturnSuccess else {
+            lastError = "Couldn’t start Caffeinate (\(result))."
+            onChange?()
+            return
+        }
+
+        assertionID = id
+        lastError = nil
+        let until = duration.map { Date().addingTimeInterval($0) }
+        session = Session(mode: mode, until: until)
+        if let until {
+            let timer = Timer(fire: until, interval: 0, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.stop()
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            expiration = timer
+        }
+        onChange?()
+    }
+
+    func stop() {
+        guard let assertionID else { return }
+        expiration?.invalidate()
+        expiration = nil
+
+        let result = IOPMAssertionRelease(assertionID)
+        guard result == kIOReturnSuccess else {
+            lastError = "Couldn’t stop Caffeinate (\(result)). Try again or quit AwakeMenu."
+            onChange?()
+            return
+        }
+
+        self.assertionID = nil
+        session = nil
+        lastError = nil
+        onChange?()
+    }
+}
