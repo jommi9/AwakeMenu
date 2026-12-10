@@ -2,6 +2,8 @@
 
 AwakeMenu is a native macOS menu bar app. Click the cup icon to see the current sessions and controls.
 
+<img src="docs/menu.png" alt="The AwakeMenu menu, showing Caffeinate and Doorstopper controls" width="286">
+
 - **Caffeinate** offers **Prevent Idle Sleep** and **Keep Display Awake** for 15 minutes, 30 minutes, 1 hour, 2 hours, or until stopped. Choose **Stop Caffeinate** or quit AwakeMenu to release the power assertion.
 - **Doorstopper** offers **Keep Awake with Lid Closed** for 1 hour or 4 hours. Starting or stopping a session requests administrator authorization. On battery power at 20% or below, the app blocks new sessions and the helper ends an active one at its next check.
 - **Open at Login** controls whether macOS starts AwakeMenu when you sign in. If the menu asks for approval, select that item to open Login Items in System Settings.
