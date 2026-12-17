@@ -195,7 +195,9 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let name = parts.isEmpty ? "AwakeMenu" : "AwakeMenu: " + parts.joined(separator: ", ")
         let button = statusItem.button
-        button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)
+        // Default symbol size (~13pt) looks undersized next to other menu bar extras; 16pt matches them.
+        button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)?
+            .withSymbolConfiguration(.init(pointSize: 16, weight: .regular))
         button?.toolTip = name
         button?.setAccessibilityLabel(name)
     }
