@@ -237,7 +237,9 @@ final class Doorstopper: ObservableObject {
         \#(watchScript)
         if [ "${1-}" = monitor ]; then
             while [ -f "$state" ]; do
-                /usr/bin/lockf -kt 10 "$directory/lock" /bin/sh "$worker" check
+                # A start or stop holds the lock while it works: wait for the next
+                # round instead of exiting, which launchd would throttle for 15 s.
+                /usr/bin/lockf -kt 10 "$directory/lock" /bin/sh "$worker" check || true
                 [ -f "$state" ] || break
                 /bin/sleep 15
             done
@@ -297,11 +299,10 @@ final class Doorstopper: ObservableObject {
                 until=0
                 [ "$2" = 0 ] || until=$(( $(/bin/date +%s) + $2 ))
                 /usr/bin/printf '%s %s\n' "$until" "$current_boot" > "$temporary"
+                # launchd starts the loaded helper once the state file exists
+                # (KeepAlive PathState); a running helper picks it up on its next
+                # check. No kickstart: it waited on the helper, which waited on this lock.
                 /bin/mv -f "$temporary" "$state"
-                if ! /bin/launchctl kickstart -k "$target"; then
-                    /bin/rm -f "$state"
-                    fail "Could not start Doorstopper's sleep restoration service."
-                fi
                 if ! /usr/bin/pmset -a disablesleep 1 || [ "$(sleep_disabled)" != 1 ]; then
                     restore
                     fail "macOS did not confirm that system sleep was disabled."
