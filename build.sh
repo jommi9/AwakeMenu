@@ -14,9 +14,13 @@ mkdir -p "$staged_app/Contents/MacOS"
 cp Info.plist "$staged_app/Contents/Info.plist"
 
 # Universal binary: Apple silicon + Intel.
+# SWIFTC overrides the compiler, e.g. a swift.org toolchain when the Command
+# Line Tools compiler does not match its SDK (pair it with SDKROOT).
+if [ -n "${SWIFTC:-}" ]; then swiftc=("$SWIFTC"); else swiftc=(xcrun swiftc); fi
+
 slices=()
 for arch in arm64 x86_64; do
-    xcrun swiftc -O -target "$arch-apple-macos13.0" \
+    "${swiftc[@]}" -O -target "$arch-apple-macos13.0" \
         -module-cache-path "$build_dir/module-cache" \
         -o "$staging_dir/AwakeMenu-$arch" ./*.swift
     slices+=("$staging_dir/AwakeMenu-$arch")

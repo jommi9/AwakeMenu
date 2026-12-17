@@ -5,7 +5,7 @@ import Foundation
 final class Doorstopper: ObservableObject {
     enum Status: Equatable {
         case off
-        case on(until: Date)
+        case on(until: Date?)
         case unavailable(String)
     }
 
@@ -15,7 +15,8 @@ final class Doorstopper: ObservableObject {
 
     private var timer: AnyCancellable?
 
-    static let hoursOptions = [1, 4]
+    /// Session lengths offered in the menu, in minutes; nil keeps the Mac awake until stopped.
+    static let minuteOptions: [Int?] = [30, 60, 120, 240, nil]
 
     init() {
         refresh()
@@ -26,9 +27,10 @@ final class Doorstopper: ObservableObject {
         readStatus()
     }
 
-    func start(hours: Int) {
-        guard Self.hoursOptions.contains(hours) else { return }
-        authorize("start \(hours * 3_600)")
+    func start(minutes: Int?) {
+        guard Self.minuteOptions.contains(minutes) else { return }
+        // 0 seconds tells the helper the session has no deadline.
+        authorize("start \((minutes ?? 0) * 60)")
     }
 
     func stop() {
@@ -41,11 +43,11 @@ final class Doorstopper: ObservableObject {
         do {
             let contents = try String(contentsOfFile: path, encoding: .utf8)
             guard let seconds = contents.split(whereSeparator: \.isWhitespace).first.flatMap({ TimeInterval($0) }),
-                  seconds.isFinite, seconds > 0 else {
+                  seconds.isFinite, seconds >= 0 else {
                 status = .unavailable("The Doorstopper recovery record could not be read.")
                 return
             }
-            status = .on(until: Date(timeIntervalSince1970: seconds))
+            status = .on(until: seconds == 0 ? nil : Date(timeIntervalSince1970: seconds))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             status = .off
         } catch {
@@ -124,7 +126,7 @@ final class Doorstopper: ObservableObject {
             AWAKE_MENU_ROOT
             """
         // AppleScript's shell receives a fixed program. The only variable data is
-        // a duration from the two supported menu options.
+        // a duration from the supported menu options.
         return "/bin/sh -c " + shellQuote(setup)
     }
 
@@ -182,7 +184,7 @@ final class Doorstopper: ObservableObject {
             case "$until" in
                 ''|*[!0-9]*) restore; return ;;
             esac
-            if [ "$(boot_id)" != "$started_on" ] || [ "$(/bin/date +%s)" -ge "$until" ] || low_battery; then
+            if [ "$(boot_id)" != "$started_on" ] || { [ "$until" -ne 0 ] && [ "$(/bin/date +%s)" -ge "$until" ]; } || low_battery; then
                 restore
             elif [ "$(sleep_disabled)" = 0 ]; then
                 /bin/rm -f "$state"
@@ -251,7 +253,7 @@ final class Doorstopper: ObservableObject {
                 [ "$(sleep_disabled)" = 0 ] || fail "Could not verify normal system sleep. Check whether another app has disabled sleep."
                 if low_battery; then fail "Plug in your Mac or charge it above 20% to start Doorstopper."; fi
                 case "${2-}" in
-                    3600|14400) ;;
+                    0|1800|3600|7200|14400) ;;
                     *) fail "Unsupported Doorstopper duration." ;;
                 esac
                 current_boot=$(boot_id) || fail "Cannot identify this boot session."
@@ -259,7 +261,9 @@ final class Doorstopper: ObservableObject {
                 install_daemon
                 temporary=$(/usr/bin/mktemp "$directory/active.XXXXXX")
                 /bin/chmod 644 "$temporary"
-                /usr/bin/printf '%s %s\n' "$(( $(/bin/date +%s) + $2 ))" "$current_boot" > "$temporary"
+                until=0
+                [ "$2" = 0 ] || until=$(( $(/bin/date +%s) + $2 ))
+                /usr/bin/printf '%s %s\n' "$until" "$current_boot" > "$temporary"
                 /bin/mv -f "$temporary" "$state"
                 if ! /bin/launchctl kickstart -k "$target"; then
                     /bin/rm -f "$state"
