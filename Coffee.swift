@@ -33,8 +33,9 @@ final class Coffee {
     private var assertionID: IOPMAssertionID?
     private var expiration: Timer?
 
+    /// Starts a session, replacing any running one. The new assertion is taken
+    /// before the old one is released, so the Mac is never left unprotected.
     func start(_ mode: Mode, duration: TimeInterval?) {
-        guard session == nil else { return }
         guard duration.map({ $0.isFinite && $0 > 0 }) ?? true else {
             lastError = "Choose a duration greater than zero."
             onChange?()
@@ -54,6 +55,11 @@ final class Coffee {
             return
         }
 
+        expiration?.invalidate()
+        expiration = nil
+        if let previous = assertionID {
+            IOPMAssertionRelease(previous)
+        }
         assertionID = id
         lastError = nil
         let until = duration.map { Date().addingTimeInterval($0) }

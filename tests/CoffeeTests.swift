@@ -15,7 +15,8 @@ struct CoffeeTests {
         precondition(coffee.lastError == nil)
         precondition(assertions().contains(kIOPMAssertionTypePreventUserIdleSystemSleep))
         coffee.start(.display, duration: nil)
-        precondition(coffee.session?.mode == .idle)
+        precondition(coffee.session?.mode == .display)
+        precondition(assertions() == [kIOPMAssertionTypePreventUserIdleDisplaySleep as String])
         coffee.stop()
         precondition(coffee.session == nil && assertions().isEmpty)
 
@@ -26,7 +27,7 @@ struct CoffeeTests {
         precondition(coffee.session == nil && assertions().isEmpty)
         coffee.stop()
         precondition(coffee.lastError == nil)
-        print("Passed idle assertion, duplicate start, manual stop, display assertion, and timed expiration.")
+        print("Passed idle assertion, session switch, manual stop, display assertion, and timed expiration.")
     }
 
     private static func assertions() -> [String] {
