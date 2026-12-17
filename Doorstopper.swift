@@ -6,6 +6,8 @@ final class Doorstopper: ObservableObject {
     enum Status: Equatable {
         case off
         case on(until: Date?)
+        /// System sleep is disabled, but not by an AwakeMenu session.
+        case disabledElsewhere
         case unavailable(String)
     }
 
@@ -49,10 +51,29 @@ final class Doorstopper: ObservableObject {
             }
             status = .on(until: seconds == 0 ? nil : Date(timeIntervalSince1970: seconds))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            status = .off
+            status = Self.systemSleepDisabled() ? .disabledElsewhere : .off
         } catch {
             status = .unavailable("Could not read the Doorstopper recovery record.")
         }
+    }
+
+    /// Reads `SleepDisabled` from `pmset -g`; false if it cannot be read.
+    private static func systemSleepDisabled() -> Bool {
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+        process.arguments = ["-g"]
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return false }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+            .split(separator: "\n")
+            .contains { line in
+                let fields = line.split(whereSeparator: \.isWhitespace)
+                return fields.count == 2 && fields[0] == "SleepDisabled" && fields[1] == "1"
+            }
     }
 
     private func updateTimer() {
@@ -77,10 +98,22 @@ final class Doorstopper: ObservableObject {
                 Self.execute(command)
             }.value
             guard let self else { return }
-            self.lastError = error
+            self.lastError = error.map(Self.readable)
             self.isBusy = false
             self.readStatus()
         }
+    }
+
+    /// Strips osascript's "7:79: execution error: … (1)" wrapping from a helper error.
+    private static func readable(_ message: String) -> String {
+        var text = message
+        if let range = text.range(of: #"^\d+:\d+: execution error: "#, options: .regularExpression) {
+            text.removeSubrange(range)
+        }
+        if let range = text.range(of: #" \(-?\d+\)$"#, options: .regularExpression) {
+            text.removeSubrange(range)
+        }
+        return text
     }
 
     private nonisolated static func execute(_ command: String) -> String? {
@@ -248,9 +281,9 @@ final class Doorstopper: ObservableObject {
 
         case "${1-}" in
             start)
+                # Starting again while active only changes the deadline, and starting
+                # while sleep is disabled elsewhere takes that over: Stop restores sleep.
                 watch
-                [ ! -f "$state" ] || fail "Doorstopper is already active. Stop it before changing the duration."
-                [ "$(sleep_disabled)" = 0 ] || fail "Could not verify normal system sleep. Check whether another app has disabled sleep."
                 if low_battery; then fail "Plug in your Mac or charge it above 20% to start Doorstopper."; fi
                 case "${2-}" in
                     0|1800|3600|7200|14400) ;;
@@ -275,7 +308,7 @@ final class Doorstopper: ObservableObject {
                 fi
                 ;;
             stop)
-                if [ -f "$state" ]; then restore; fi
+                restore
                 ;;
             *) fail "Unsupported Doorstopper action." ;;
         esac
