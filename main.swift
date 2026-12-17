@@ -52,15 +52,15 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         doorError.isEnabled = false
         menu.addItem(doorStatus)
         menu.addItem(doorError)
-        let hoursMenu = NSMenu()
-        hoursMenu.autoenablesItems = false
-        for hours in Doorstopper.hoursOptions {
-            let item = action(hours == 1 ? "1 Hour" : "\(hours) Hours", #selector(startDoor(_:)))
-            item.tag = hours
-            hoursMenu.addItem(item)
+        let durationsMenu = NSMenu()
+        durationsMenu.autoenablesItems = false
+        for minutes in Doorstopper.minuteOptions {
+            let item = action(durationTitle(minutes), #selector(startDoor(_:)))
+            item.tag = minutes ?? 0
+            durationsMenu.addItem(item)
         }
         startDoorItem.title = "Keep Awake with Lid Closed"
-        startDoorItem.submenu = hoursMenu
+        startDoorItem.submenu = durationsMenu
         menu.addItem(startDoorItem)
         configure(stopDoorItem, "Stop Doorstopper", #selector(stopDoor))
         menu.addItem(stopDoorItem)
@@ -107,7 +107,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func startDoor(_ sender: NSMenuItem) {
-        doorstopper.start(hours: sender.tag)
+        doorstopper.start(minutes: sender.tag == 0 ? nil : sender.tag)
     }
 
     @objc private func stopDoor() {
@@ -157,7 +157,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             doorActive = false
             doorCanStart = true
         case .on(let until):
-            doorStatus.title = "On until \(formatted(until))"
+            doorStatus.title = until.map { "On until \(formatted($0))" } ?? "On until stopped"
             doorActive = true
             doorCanStart = false
         case .unavailable(let reason):
@@ -190,6 +190,12 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func formatted(_ date: Date) -> String {
         let dateStyle: DateFormatter.Style = Calendar.current.isDateInToday(date) ? .none : .short
         return DateFormatter.localizedString(from: date, dateStyle: dateStyle, timeStyle: .short)
+    }
+
+    private func durationTitle(_ minutes: Int?) -> String {
+        guard let minutes else { return "Until Stopped" }
+        if minutes < 60 { return "\(minutes) Minutes" }
+        return minutes == 60 ? "1 Hour" : "\(minutes / 60) Hours"
     }
 
     private func header(_ title: String) -> NSMenuItem {
