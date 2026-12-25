@@ -188,7 +188,15 @@ final class Doorstopper: ObservableObject {
         }
 
         sleep_disabled() {
-            /usr/bin/pmset -g | /usr/bin/awk '$1 == "SleepDisabled" && ($2 == 0 || $2 == 1) { print $2 }'
+            # Some Macs leave SleepDisabled out of the output until it has been set once.
+            /usr/bin/pmset -g | /usr/bin/awk '
+                NF { seen = 1 }
+                $1 == "SleepDisabled" { found = 1; value = $2 }
+                END {
+                    if (!found) { if (seen) print 0 }
+                    else if (value == "0" || value == "1") print value
+                }
+            '
         }
 
         low_battery() {
@@ -286,7 +294,7 @@ final class Doorstopper: ObservableObject {
                 # Starting again while active only changes the deadline, and starting
                 # while sleep is disabled elsewhere takes that over: Stop restores sleep.
                 watch
-                if low_battery; then fail "Plug in your Mac or charge it above 20% to start Doorstopper."; fi
+                if low_battery; then fail "Plug in your Mac or charge it above 20% first."; fi
                 case "${2-}" in
                     0|1800|3600|7200|14400) ;;
                     *) fail "Unsupported Doorstopper duration." ;;

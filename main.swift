@@ -7,14 +7,14 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let doorstopper = Doorstopper()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
-    private let coffeeStatus = NSMenuItem()
     private let coffeeError = NSMenuItem()
     private let stopCoffeeItem = NSMenuItem()
-    private let doorStatus = NSMenuItem()
     private let doorError = NSMenuItem()
     private let stopDoorItem = NSMenuItem()
-    private var coffeeChoices: [(mode: Coffee.Mode, item: NSMenuItem)] = []
-    private let startDoorItem = NSMenuItem()
+    private var coffeeChoices: [(mode: Coffee.Mode, item: NSMenuItem, note: NSMenuItem, stopSeparator: NSMenuItem)] = []
+    private let doorItem = NSMenuItem()
+    private let doorNote = NSMenuItem()
+    private let doorStopSeparator = NSMenuItem.separator()
     private let loginItem = NSMenuItem()
     private let loginError = NSMenuItem()
     private var loginErrorText: String?
@@ -25,47 +25,50 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         statusItem.menu = menu
 
-        menu.addItem(header("Caffeinate"))
-        coffeeStatus.isEnabled = false
-        coffeeError.isEnabled = false
-        menu.addItem(coffeeStatus)
-        menu.addItem(coffeeError)
+        menu.addItem(header("Keep awake"))
+        configure(stopCoffeeItem, "Stop", #selector(stopCoffee))
         for mode in Coffee.Mode.allCases {
             let choices = NSMenu()
             choices.autoenablesItems = false
+            // Explanations sit inside the submenu: a tooltip on the parent would cover it.
+            let note = NSMenuItem()
+            note.isEnabled = false
+            choices.addItem(note)
             for (title, minutes) in [("15 Minutes", 15), ("30 Minutes", 30), ("1 Hour", 60), ("2 Hours", 120), ("Until Stopped", nil)] {
                 let item = action(title, #selector(startCoffee(_:)))
                 item.representedObject = CoffeeChoice(mode: mode, minutes: minutes)
                 choices.addItem(item)
             }
+            let separator = NSMenuItem.separator()
+            choices.addItem(separator)
             let item = NSMenuItem(title: mode.title, action: nil, keyEquivalent: "")
             item.submenu = choices
             menu.addItem(item)
-            coffeeChoices.append((mode, item))
+            coffeeChoices.append((mode, item, note, separator))
         }
-        configure(stopCoffeeItem, "Stop Caffeinate", #selector(stopCoffee))
-        menu.addItem(stopCoffeeItem)
 
-        menu.addItem(.separator())
-        menu.addItem(header("Doorstopper"))
-        doorStatus.isEnabled = false
-        doorError.isEnabled = false
-        menu.addItem(doorStatus)
-        menu.addItem(doorError)
         let durationsMenu = NSMenu()
         durationsMenu.autoenablesItems = false
+        doorNote.isEnabled = false
+        durationsMenu.addItem(doorNote)
         for minutes in Doorstopper.minuteOptions {
             let item = action(durationTitle(minutes), #selector(startDoor(_:)))
             item.tag = minutes ?? 0
             durationsMenu.addItem(item)
         }
-        startDoorItem.title = "Keep Awake with Lid Closed"
-        startDoorItem.submenu = durationsMenu
-        menu.addItem(startDoorItem)
-        configure(stopDoorItem, "Stop Doorstopper", #selector(stopDoor))
-        menu.addItem(stopDoorItem)
+        durationsMenu.addItem(doorStopSeparator)
+        configure(stopDoorItem, "Stop", #selector(stopDoor))
+        durationsMenu.addItem(stopDoorItem)
+        doorItem.submenu = durationsMenu
+        menu.addItem(doorItem)
 
+        // Errors appear only when something failed.
+        coffeeError.isEnabled = false
+        doorError.isEnabled = false
+        menu.addItem(coffeeError)
+        menu.addItem(doorError)
         menu.addItem(.separator())
+
         configure(loginItem, "Open at Login", #selector(toggleLogin))
         loginError.isEnabled = false
         menu.addItem(loginItem)
@@ -139,44 +142,51 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateStatus() {
         let coffeeSession = coffee.session
-        coffeeStatus.title = "Off"
-        if let coffeeSession {
-            coffeeStatus.title = "\(coffeeSession.mode.title) · \(remaining(coffeeSession.until))"
-        }
         show(coffee.lastError, in: coffeeError)
         for choice in coffeeChoices {
-            choice.item.state = coffeeSession?.mode == choice.mode ? .on : .off
+            let session = coffeeSession?.mode == choice.mode ? coffeeSession : nil
+            choice.item.title = choice.mode.title + (session.map { timeLeft($0.until) } ?? "")
+            choice.note.title = session.map { remaining($0.until) } ?? choice.mode.detail
+            choice.item.state = session == nil ? .off : .on
+            // One Stop item, moved into the submenu of the running mode.
+            choice.stopSeparator.isHidden = session == nil
+            if session != nil, stopCoffeeItem.menu !== choice.item.submenu {
+                stopCoffeeItem.menu?.removeItem(stopCoffeeItem)
+                choice.item.submenu?.addItem(stopCoffeeItem)
+            }
         }
-        stopCoffeeItem.isEnabled = coffeeSession != nil
+        if coffeeSession == nil {
+            stopCoffeeItem.menu?.removeItem(stopCoffeeItem)
+        }
 
-        let doorActive: Bool
-        let doorCanStart: Bool
+        var doorTitle = "Lid closed…"
+        var doorDetail = "Asks for your password"
+        var doorActive = false
+        var doorCanStart = true
+        var doorReason: String?
         switch doorstopper.status {
         case .off:
-            doorStatus.title = "Off"
-            doorActive = false
-            doorCanStart = true
+            break
         case .on(let until):
-            doorStatus.title = "On · \(remaining(until))"
+            doorTitle = "Lid closed" + timeLeft(until)
+            doorDetail = remaining(until)
             doorActive = true
-            doorCanStart = true
         case .disabledElsewhere:
-            doorStatus.title = "Sleep is off (set outside AwakeMenu)"
+            doorTitle = "Lid closed · set elsewhere"
+            doorDetail = "Turned off outside AwakeMenu"
             doorActive = true
-            doorCanStart = true
         case .unavailable(let reason):
-            doorStatus.title = reason
-            doorActive = false
+            doorReason = reason
             doorCanStart = false
         }
-        show(doorstopper.lastError, in: doorError)
-        if doorstopper.isBusy {
-            doorStatus.title = "Waiting for Doorstopper…"
-        }
-        startDoorItem.title = doorstopper.status == .off ? "Keep Awake with Lid Closed" : "Change Lid-Closed Duration"
-        startDoorItem.isEnabled = doorCanStart && !doorstopper.isBusy
-        stopDoorItem.title = doorstopper.status == .disabledElsewhere ? "Turn Sleep Back On" : "Stop Doorstopper"
-        stopDoorItem.isEnabled = doorActive && !doorstopper.isBusy
+        show(doorReason ?? doorstopper.lastError, in: doorError)
+        doorItem.title = doorstopper.isBusy ? "Lid closed · waiting…" : doorTitle
+        doorNote.title = doorDetail
+        doorItem.state = doorActive ? .on : .off
+        doorItem.isEnabled = doorCanStart && !doorstopper.isBusy
+        stopDoorItem.title = doorstopper.status == .disabledElsewhere ? "Turn Sleep Back On" : "Stop"
+        stopDoorItem.isHidden = !doorActive
+        doorStopSeparator.isHidden = !doorActive
 
         let loginStatus = LoginItem.status
         loginItem.title = loginStatus == .requiresApproval ? "Approve Open at Login in System Settings…" : "Open at Login"
@@ -187,7 +197,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let symbol: String
         var parts: [String] = []
         if doorActive { parts.append("lid closed") }
-        if let coffeeSession { parts.append(coffeeSession.mode.title.lowercased()) }
+        if let coffeeSession { parts.append(coffeeSession.mode.title) }
         if doorActive {
             symbol = "door.left.hand.open"
         } else {
@@ -205,9 +215,18 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// "45 min left · until 08:12", "2 h 5 min left · until 10:30", or "until stopped".
     private func remaining(_ until: Date?) -> String {
         guard let until else { return "until stopped" }
+        return "\(duration(until)) left · until \(formatted(until))"
+    }
+
+    /// " · 42 min" for a menu title; nothing for a session without a deadline.
+    private func timeLeft(_ until: Date?) -> String {
+        guard let until else { return "" }
+        return " · " + duration(until)
+    }
+
+    private func duration(_ until: Date) -> String {
         let minutes = max(0, Int((until.timeIntervalSinceNow / 60).rounded(.up)))
-        let left = minutes < 60 ? "\(minutes) min" : minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
-        return "\(left) left · until \(formatted(until))"
+        return minutes < 60 ? "\(minutes) min" : minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
     }
 
     /// Shows an error on one short line; the full text is in the tooltip so the menu stays narrow.

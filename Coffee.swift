@@ -8,8 +8,15 @@ final class Coffee {
 
         var title: String {
             switch self {
-            case .idle: "Prevent Idle Sleep"
-            case .display: "Keep Display Awake"
+            case .idle: "Mac"
+            case .display: "Mac + screen"
+            }
+        }
+
+        var detail: String {
+            switch self {
+            case .idle: "Screen may turn off"
+            case .display: "Screen stays on"
             }
         }
 
@@ -50,7 +57,7 @@ final class Coffee {
             &id
         )
         guard result == kIOReturnSuccess else {
-            lastError = "Couldn’t start Caffeinate (\(result))."
+            lastError = "Couldn’t keep the Mac awake (\(result))."
             onChange?()
             return
         }
@@ -83,7 +90,7 @@ final class Coffee {
 
         let result = IOPMAssertionRelease(assertionID)
         guard result == kIOReturnSuccess else {
-            lastError = "Couldn’t stop Caffeinate (\(result)). Try again or quit AwakeMenu."
+            lastError = "Couldn’t stop keeping the Mac awake (\(result)). Try again or quit AwakeMenu."
             onChange?()
             return
         }

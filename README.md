@@ -2,10 +2,12 @@
 
 AwakeMenu is a native macOS menu bar app. Click the cup icon to see the current sessions and controls.
 
-<img src="docs/menu.png" alt="The AwakeMenu menu, showing Caffeinate and Doorstopper controls" width="286">
+<img src="docs/menu.png" alt="The AwakeMenu menu, showing the keep-awake controls" width="286">
 
-- **Caffeinate** offers **Prevent Idle Sleep** and **Keep Display Awake** for 15 minutes, 30 minutes, 1 hour, 2 hours, or until stopped. Choose **Stop Caffeinate** or quit AwakeMenu to release the power assertion.
-- **Doorstopper** offers **Keep Awake with Lid Closed** for 30 minutes, 1 hour, 2 hours, 4 hours, or until stopped. Starting or stopping a session requests administrator authorization. On battery power at 20% or below, the app blocks new sessions and the helper ends an active one at its next check.
+The **Keep awake** menu has three choices, each with its own durations. The running one has a checkmark and the time left, and its submenu has **Stop**. The grey line at the top of each submenu says what the choice does, or how long is left.
+
+- **Mac** stops idle sleep; the screen may turn off. **Mac + screen** also keeps the screen on. Both offer 15 minutes, 30 minutes, 1 hour, 2 hours, or until stopped, and end when you quit AwakeMenu.
+- **Lid closed…** (Doorstopper) keeps the Mac awake with the lid closed for 30 minutes, 1 hour, 2 hours, 4 hours, or until stopped. Starting or stopping it requests administrator authorization. On battery power at 20% or below, the app blocks new sessions and the helper ends an active one at its next check.
 - **Open at Login** controls whether macOS starts AwakeMenu when you sign in. If the menu asks for approval, select that item to open Login Items in System Settings.
 
 Requires macOS 13 or later. Works on Apple silicon and Intel Macs.
@@ -26,7 +28,7 @@ Run `./build.sh` with the Xcode Command Line Tools installed (`xcode-select --in
 
 If the Command Line Tools compiler does not match its SDK, point the build at a swift.org toolchain instead: `SWIFTC=~/Library/Developer/Toolchains/swift-latest.xctoolchain/usr/bin/swiftc SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk ./build.sh`.
 
-To run the Caffeinate tests:
+To run the idle-sleep tests:
 
 ```bash
 xcrun swiftc -parse-as-library -o /tmp/coffeetests Coffee.swift tests/CoffeeTests.swift && /tmp/coffeetests
@@ -38,7 +40,7 @@ Starting Doorstopper installs the system LaunchDaemon at `/Library/LaunchDaemons
 
 ### Remove the helper
 
-1. Choose **Stop Doorstopper** if a session is active, then quit AwakeMenu. If stopping failed and `/private/var/db/com.awakemenu.doorstopper/active` still exists, run `sudo /usr/bin/pmset -a disablesleep 0` to restore system sleep. In that case, confirm that `/usr/bin/pmset -g` shows `SleepDisabled 0` before proceeding.
+1. Choose **Lid closed → Stop** if a session is active, then quit AwakeMenu. If stopping failed and `/private/var/db/com.awakemenu.doorstopper/active` still exists, run `sudo /usr/bin/pmset -a disablesleep 0` to restore system sleep. In that case, confirm that `/usr/bin/pmset -g` shows `SleepDisabled 0` before proceeding.
 2. Run `sudo /bin/launchctl bootout system/com.awakemenu.doorstopper` if that service is loaded. Use `sudo /bin/launchctl print system/com.awakemenu.doorstopper` to confirm that the service cannot be found before deleting its files.
 3. Remove the helper files with `sudo /bin/rm -f /Library/LaunchDaemons/com.awakemenu.doorstopper.plist` and `sudo /bin/rm -r /private/var/db/com.awakemenu.doorstopper`.
 
