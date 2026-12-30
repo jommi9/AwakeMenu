@@ -8,6 +8,7 @@ The **Keep awake** menu has three choices, each with its own durations. The runn
 
 - **Mac** stops idle sleep; the screen may turn off. **Mac + screen** also keeps the screen on. Both offer 15 minutes, 30 minutes, 1 hour, 2 hours, or until stopped, and end when you quit AwakeMenu.
 - **Lid closed…** (Doorstopper) keeps the Mac awake with the lid closed for 30 minutes, 1 hour, 2 hours, 4 hours, or until stopped. Starting or stopping it requests administrator authorization. On battery power at 20% or below, the app blocks new sessions and the helper ends an active one at its next check.
+- **Auto-lock** locks the screen (requiring your password without putting the Mac to sleep) after inactivity, on lid close, or immediately on lid open, and offers **Lock Screen Now**. Settings persist across relaunches.
 - **Open at Login** controls whether macOS starts AwakeMenu when you sign in. If the menu asks for approval, select that item to open Login Items in System Settings.
 
 Requires macOS 13 or later. Works on Apple silicon and Intel Macs.
@@ -28,10 +29,11 @@ Run `./build.sh` with the Xcode Command Line Tools installed (`xcode-select --in
 
 If the Command Line Tools compiler does not match its SDK, point the build at a swift.org toolchain instead: `SWIFTC=~/Library/Developer/Toolchains/swift-latest.xctoolchain/usr/bin/swiftc SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk ./build.sh`.
 
-To run the idle-sleep tests:
+To run the tests:
 
 ```bash
 xcrun swiftc -parse-as-library -o /tmp/coffeetests Coffee.swift tests/CoffeeTests.swift && /tmp/coffeetests
+xcrun swiftc -parse-as-library -o /tmp/autolocktests AutoLock.swift tests/AutoLockTests.swift && /tmp/autolocktests
 ```
 
 ## Doorstopper helper

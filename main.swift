@@ -5,6 +5,7 @@ import Combine
 final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let coffee = Coffee()
     private let doorstopper = Doorstopper()
+    private let autoLock = AutoLock()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
     private let coffeeError = NSMenuItem()
@@ -15,6 +16,12 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let doorItem = NSMenuItem()
     private let doorNote = NSMenuItem()
     private let doorStopSeparator = NSMenuItem.separator()
+    private let autoLockError = NSMenuItem()
+    private let idleLockItem = NSMenuItem()
+    private var idleLockChoices: [(minutes: Int?, item: NSMenuItem)] = []
+    private let lidLockItem = NSMenuItem()
+    private var lidLockChoices: [(seconds: Int?, item: NSMenuItem)] = []
+    private let lidOpenLockItem = NSMenuItem()
     private let loginItem = NSMenuItem()
     private let loginError = NSMenuItem()
     private var loginErrorText: String?
@@ -69,6 +76,44 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(doorError)
         menu.addItem(.separator())
 
+        menu.addItem(header("Auto-lock"))
+        let idleLockMenu = NSMenu()
+        idleLockMenu.autoenablesItems = false
+        let idleOffItem = action("Off", #selector(selectIdleLock(_:)))
+        idleOffItem.tag = 0
+        idleLockMenu.addItem(idleOffItem)
+        idleLockChoices.append((nil, idleOffItem))
+        for minutes in AutoLock.idleMinuteOptions {
+            let item = action(idleDurationTitle(minutes), #selector(selectIdleLock(_:)))
+            item.tag = minutes
+            idleLockMenu.addItem(item)
+            idleLockChoices.append((minutes, item))
+        }
+        idleLockItem.submenu = idleLockMenu
+        menu.addItem(idleLockItem)
+
+        let lidLockMenu = NSMenu()
+        lidLockMenu.autoenablesItems = false
+        let lidOffItem = action("Off", #selector(selectLidLock(_:)))
+        lidOffItem.tag = -1
+        lidLockMenu.addItem(lidOffItem)
+        lidLockChoices.append((nil, lidOffItem))
+        for seconds in AutoLock.lidCloseSecondOptions {
+            let item = action(lidDelayTitle(seconds), #selector(selectLidLock(_:)))
+            item.tag = seconds
+            lidLockMenu.addItem(item)
+            lidLockChoices.append((seconds, item))
+        }
+        lidLockItem.submenu = lidLockMenu
+        menu.addItem(lidLockItem)
+
+        configure(lidOpenLockItem, "On lid open", #selector(toggleLidOpenLock))
+        menu.addItem(lidOpenLockItem)
+        menu.addItem(action("Lock Screen Now", #selector(lockScreenNow)))
+        autoLockError.isEnabled = false
+        menu.addItem(autoLockError)
+        menu.addItem(.separator())
+
         configure(loginItem, "Open at Login", #selector(toggleLogin))
         loginError.isEnabled = false
         menu.addItem(loginItem)
@@ -80,6 +125,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         coffee.onChange = { [weak self] in self?.updateStatus() }
+        autoLock.onChange = { [weak self] in self?.updateStatus() }
         doorObservation = doorstopper.objectWillChange.sink { [weak self] in
             DispatchQueue.main.async { self?.updateStatus() }
         }
@@ -115,6 +161,22 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func stopDoor() {
         doorstopper.stop()
+    }
+
+    @objc private func selectIdleLock(_ sender: NSMenuItem) {
+        autoLock.setIdle(minutes: sender.tag == 0 ? nil : sender.tag)
+    }
+
+    @objc private func selectLidLock(_ sender: NSMenuItem) {
+        autoLock.setLidClose(seconds: sender.tag < 0 ? nil : sender.tag)
+    }
+
+    @objc private func toggleLidOpenLock() {
+        autoLock.setLockOnLidOpen(!autoLock.lockOnLidOpen)
+    }
+
+    @objc private func lockScreenNow() {
+        autoLock.lockNow()
     }
 
     @objc private func toggleLogin() {
@@ -188,6 +250,29 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         stopDoorItem.isHidden = !doorActive
         doorStopSeparator.isHidden = !doorActive
 
+        show(autoLock.lastError, in: autoLockError)
+        if let minutes = autoLock.idleMinutes {
+            idleLockItem.title = "After inactivity · \(shortMinutes(minutes))"
+            idleLockItem.state = .on
+        } else {
+            idleLockItem.title = "After inactivity"
+            idleLockItem.state = .off
+        }
+        for choice in idleLockChoices {
+            choice.item.state = autoLock.idleMinutes == choice.minutes ? .on : .off
+        }
+        if let seconds = autoLock.lidCloseSeconds {
+            lidLockItem.title = seconds == 0 ? "On lid close · immediately" : "On lid close · \(shortMinutes(seconds / 60))"
+            lidLockItem.state = .on
+        } else {
+            lidLockItem.title = "On lid close"
+            lidLockItem.state = .off
+        }
+        for choice in lidLockChoices {
+            choice.item.state = autoLock.lidCloseSeconds == choice.seconds ? .on : .off
+        }
+        lidOpenLockItem.state = autoLock.lockOnLidOpen ? .on : .off
+
         let loginStatus = LoginItem.status
         loginItem.title = loginStatus == .requiresApproval ? "Approve Open at Login in System Settings…" : "Open at Login"
         loginItem.state = loginStatus == .enabled ? .on : .off
@@ -198,6 +283,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var parts: [String] = []
         if doorActive { parts.append("lid closed") }
         if let coffeeSession { parts.append(coffeeSession.mode.title) }
+        if autoLock.isEnabled { parts.append("auto-lock") }
         if doorActive {
             symbol = "door.left.hand.open"
         } else {
@@ -247,6 +333,21 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let minutes else { return "Until Stopped" }
         if minutes < 60 { return "\(minutes) Minutes" }
         return minutes == 60 ? "1 Hour" : "\(minutes / 60) Hours"
+    }
+
+    private func idleDurationTitle(_ minutes: Int) -> String {
+        if minutes == 1 { return "1 Minute" }
+        return durationTitle(minutes)
+    }
+
+    private func lidDelayTitle(_ seconds: Int) -> String {
+        if seconds == 0 { return "Immediately" }
+        let minutes = seconds / 60
+        return minutes == 1 ? "After 1 Minute" : "After \(minutes) Minutes"
+    }
+
+    private func shortMinutes(_ minutes: Int) -> String {
+        minutes == 60 ? "1 h" : "\(minutes) min"
     }
 
     private func header(_ title: String) -> NSMenuItem {
